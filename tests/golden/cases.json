@@ -1,0 +1,77 @@
+{
+  "equal": [
+    {
+      "name": "key order",
+      "a": {"model": "m", "temperature": 0.2, "messages": [{"role": "user", "content": "hi"}]},
+      "b": {"messages": [{"content": "hi", "role": "user"}], "temperature": 0.2, "model": "m"}
+    },
+    {
+      "name": "volatile fields",
+      "a": {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+      "b": {"model": "m", "messages": [{"role": "user", "content": "hi"}], "user": "u-123",
+            "stream": true, "stream_options": {"include_usage": true}, "metadata": {"trace": "abc"},
+            "request_id": "req_1"}
+    },
+    {
+      "name": "integral float",
+      "a": {"model": "m", "temperature": 1, "messages": []},
+      "b": {"model": "m", "temperature": 1.0, "messages": []}
+    },
+    {
+      "name": "tool schema ordering",
+      "a": {"model": "m", "messages": [], "tools": [{"type": "function", "function": {"name": "search",
+            "parameters": {"type": "object", "properties": {"q": {"type": "string"}, "k": {"type": "integer"}},
+            "required": ["q", "k"]}}}]},
+      "b": {"model": "m", "messages": [], "tools": [{"function": {"parameters": {"required": ["k", "q"],
+            "properties": {"k": {"type": "integer"}, "q": {"type": "string"}}, "type": "object"},
+            "name": "search"}, "type": "function"}]}
+    }
+  ],
+  "different": [
+    {
+      "name": "message content",
+      "a": {"model": "m", "messages": [{"role": "user", "content": "hi"}]},
+      "b": {"model": "m", "messages": [{"role": "user", "content": "hi "}]}
+    },
+    {
+      "name": "message order",
+      "a": {"model": "m", "messages": [{"role": "user", "content": "a"}, {"role": "user", "content": "b"}]},
+      "b": {"model": "m", "messages": [{"role": "user", "content": "b"}, {"role": "user", "content": "a"}]}
+    },
+    {
+      "name": "model",
+      "a": {"model": "m", "messages": []},
+      "b": {"model": "m2", "messages": []}
+    },
+    {
+      "name": "temperature",
+      "a": {"model": "m", "temperature": 0, "messages": []},
+      "b": {"model": "m", "temperature": 0.7, "messages": []}
+    },
+    {
+      "name": "seed",
+      "a": {"model": "m", "seed": 1, "messages": []},
+      "b": {"model": "m", "seed": 2, "messages": []}
+    },
+    {
+      "name": "max_tokens",
+      "a": {"model": "m", "max_tokens": 100, "messages": []},
+      "b": {"model": "m", "max_tokens": 200, "messages": []}
+    },
+    {
+      "name": "tool_choice",
+      "a": {"model": "m", "tool_choice": "auto", "messages": []},
+      "b": {"model": "m", "tool_choice": "none", "messages": []}
+    },
+    {
+      "name": "response_format",
+      "a": {"model": "m", "messages": []},
+      "b": {"model": "m", "messages": [], "response_format": {"type": "json_object"}}
+    },
+    {
+      "name": "tool description",
+      "a": {"model": "m", "messages": [], "tools": [{"type": "function", "function": {"name": "search", "description": "Search filings"}}]},
+      "b": {"model": "m", "messages": [], "tools": [{"type": "function", "function": {"name": "search", "description": "Search assets"}}]}
+    }
+  ]
+}
