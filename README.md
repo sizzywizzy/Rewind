@@ -101,6 +101,8 @@ pip install -e ".[dev]" && pytest
 
 Recording adds about 6 ms per call at p50; a replayed step takes about 4 ms. Details and methodology in [BENCHMARKS.md](BENCHMARKS.md).
 
+Pilot on a real pipeline: one 24-call run of [Lumen](https://github.com/sizzywizzy/Lumen), a multi-agent film production system, replayed with 0 model calls and identical output. The adapter that wires Lumen in without changing its code is in [examples/lumen_case_study](examples/lumen_case_study).
+
 ## Limitations
 
 - Only `POST /v1/chat/completions` is proxied.

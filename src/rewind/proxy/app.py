@@ -184,6 +184,8 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
                    {"status": r.status_code, "body": payload}, t0, started,
                    usage=payload.get("usage") if isinstance(payload, dict) else None,
                    error=None if r.status_code < 400 else f"HTTP {r.status_code}")
+            if "retry-after" in r.headers:
+                out_headers["Retry-After"] = r.headers["retry-after"]
             return JSONResponse(payload, status_code=r.status_code, headers=out_headers)
 
         try:

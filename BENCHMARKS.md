@@ -74,7 +74,7 @@ Same script: replaying all 480 steps of one recording, in-process (no sockets).
 
 Replay made 0 upstream calls. Profiling showed about 60% of replay time in opening blob files (6 ms per open), which is antivirus scanning of recently written files rather than Rewind's own work; the socket benchmark above, replaying one step repeatedly, saw 4 ms.
 
-This is not a replay speedup figure. Against a real model a step takes hundreds of milliseconds to seconds, so the speedup is roughly model latency divided by 4 to 20 ms. That number needs a real recording.
+This is not a replay speedup figure. Against a real model a step takes hundreds of milliseconds to seconds, so the speedup is roughly model latency divided by 4 to 20 ms. The Lumen pilot below is one real data point.
 
 ## Determinism
 
@@ -90,13 +90,33 @@ This is not a replay speedup figure. Against a real model a step takes hundreds 
 
 The companion test sends the same parallel calls through a single lane and gets a divergence, which is the failure lanes exist to prevent.
 
+## Pilot on a real pipeline (Lumen)
+
+One brief of [Lumen](https://github.com/sizzywizzy/Lumen), a six-phase multi-agent film production pipeline, run through the proxy against Groq's free tier (`openai/gpt-oss-20b` and `openai/gpt-oss-120b`). Lumen's code was not changed; [examples/lumen_case_study/adapter.py](examples/lumen_case_study/adapter.py) wraps its one HTTP function and its thread fan-out.
+
+| | |
+|---|---|
+| Recorded steps | 24 across 10 lanes (4 phase lanes, 6 fan-out lanes) |
+| Answered by the model | 16 |
+| Rejected by the provider (HTTP 429) | 8, recorded and replayed like any other step |
+| Tokens | 19,952 |
+| Wall time, live | 38.6 s |
+| Wall time, strict replay | 10.3 s |
+| Model calls during replay | 0 |
+| Final pipeline output, replay vs live | identical |
+
+The replay time includes Python start-up and Lumen's own back-off sleeps after the recorded 429s, so it understates the speedup of the model calls themselves.
+
+The recording also showed something about Lumen: the free tier's 8,000 tokens-per-minute limit rejected every call in the marketing phase, and Lumen completed that phase on its built-in sample output. The run reported success; the step list is what made the fallback visible.
+
+This is a single brief, so it shows that record and replay hold up on a real threaded pipeline, not what an eval suite would save. A five-brief baseline was attempted and discarded: the provider's daily quota ran out and four of the five briefs ran mostly on sample output.
+
 ## Not measured yet
 
-These need a real agent and a real model. The plan is to collect them from the Lumen case study.
+These need a multi-brief suite on a real model with enough quota. The suite in `examples/lumen_case_study/` is ready to run.
 
 | Metric | How |
 |---|---|
-| Replay speedup | Wall time of a recorded Lumen run vs its replay |
 | Eval iteration cost | Dollars and wall time for a full live rerun vs `rewind eval` after a one-prompt change |
 | % of steps served from cache | Across a realistic sequence of prompt edits |
 | Overhead against a real provider | Same script with `--upstream` set to the provider, to confirm the 6 ms holds outside localhost |
