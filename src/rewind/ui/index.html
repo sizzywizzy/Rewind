@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rewind</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 340px 1fr; height: 100vh; }
+  aside { border-right: 1px solid #ddd; overflow: auto; }
+  main { overflow: auto; padding: 16px 20px; }
+  .run { padding: 8px 12px; border-bottom: 1px solid #eee; cursor: pointer; }
+  .run:hover, .run.sel { background: #f2f5fa; }
+  .run small { color: #666; display: block; }
+  .ok { color: #1a7f37; } .error, .diverged { color: #c62828; } .running { color: #9a6700; }
+  .lane { display: flex; align-items: center; margin: 6px 0; }
+  .lane b { width: 120px; flex: none; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 22px; min-width: 10px; margin-right: 2px; border-radius: 3px; cursor: pointer; }
+  .live { background: #4a7fd6; } .replayed { background: #a9b4c4; } .bar.err { background: #d64a4a; }
+  pre { background: #f6f7f9; padding: 10px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+  #filter, #other { width: calc(100% - 24px); margin: 8px 12px; padding: 5px; box-sizing: border-box; }
+  #other { width: 220px; max-width: 60%; margin: 0 6px 0 0; }
+  .lane { min-width: 0; }
+  #timeline { overflow-x: auto; }
+  @media (max-width: 720px) {
+    body { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 35vh) 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid #ddd; }
+    main { padding: 12px; }
+    .lane b { width: 90px; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <input id="filter" placeholder="filter by tag, status or id">
+  <div id="runs"></div>
+</aside>
+<main>
+  <h2 id="title">Select a run</h2>
+  <div id="meta"></div>
+  <div id="timeline"></div>
+  <p id="difftools" hidden>
+    <input id="other" placeholder="older run id to diff against"><button id="go">Diff</button>
+  </p>
+  <pre id="detail" hidden></pre>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const get = url => fetch(url).then(r => r.json());
+let all = [], current = null;
+
+function el(tag, attrs, text) {
+  const node = Object.assign(document.createElement(tag), attrs || {});
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function listRuns() {
+  const q = $('filter').value.toLowerCase();
+  $('runs').replaceChildren(...all
+    .filter(r => JSON.stringify([r.id, r.status, r.tags, r.created_at]).toLowerCase().includes(q))
+    .map(r => {
+      const row = el('div', {className: 'run' + (r.id === current ? ' sel' : '')});
+      row.append(el('span', {}, r.id + ' '), el('span', {className: r.status}, r.status),
+        el('small', {}, r.created_at.slice(0, 19).replace('T', ' ') + '  ' +
+          Object.entries(r.tags).map(([k, v]) => k + '=' + v).join(' ')));
+      row.onclick = () => openRun(r.id);
+      return row;
+    }));
+}
+
+async function openRun(id) {
+  current = id;
+  listRuns();
+  const {run, lanes} = await get('/api/runs/' + id);
+  $('title').textContent = run.id;
+  $('meta').textContent = `${run.status} · ${run.mode}` +
+    (run.parent_run_id ? ` · parent ${run.parent_run_id}` : '') +
+    (run.fork_step !== null ? ` · went live at ${run.fork_lane}:${run.fork_step}` : '');
+  const longest = Math.max(1, ...Object.values(lanes).flat().map(s => s.latency_ms || 0));
+  $('timeline').replaceChildren(...Object.entries(lanes).map(([name, steps]) => {
+    const row = el('div', {className: 'lane'});
+    row.append(el('b', {title: name}, name));
+    for (const s of steps) {
+      const bar = el('div', {className: `bar ${s.source}` + (s.error ? ' err' : ''),
+        title: `${s.seq} ${s.kind} ${s.name || ''} ${Math.round(s.latency_ms || 0)}ms`});
+      bar.style.width = (10 + 150 * (s.latency_ms || 0) / longest) + 'px';
+      bar.onclick = () => openStep(s);
+      row.append(bar);
+    }
+    return row;
+  }));
+  $('difftools').hidden = false;
+  $('detail').hidden = true;
+}
+
+async function openStep(s) {
+  const [request, response] = await Promise.all(
+    [s.request_hash, s.response_hash].map(h => h ? get('/api/blob/' + h) : null));
+  $('detail').hidden = false;
+  $('detail').textContent = JSON.stringify({step: s, request, response}, null, 2);
+}
+
+$('go').onclick = async () => {
+  const other = $('other').value.trim();
+  if (!other || !current) return;
+  const res = await get(`/api/diff/${other}/${current}`);
+  $('detail').hidden = false;
+  $('detail').textContent = res.text || res.detail;
+};
+$('filter').oninput = listRuns;
+get('/api/runs').then(runs => { all = runs; listRuns(); });
+</script>
+</body>
+</html>
