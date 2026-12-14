@@ -4,6 +4,7 @@ import secrets
 import sqlite3
 import subprocess
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -35,7 +36,7 @@ def _git_sha(cwd):
 class SQLiteStore(TraceStore):
     def __init__(self, root=".rewind"):
         self.root = Path(root)
-        (self.root / "blobs").mkdir(parents=True, exist_ok=True)
+        self.root.mkdir(parents=True, exist_ok=True)
         self._local = threading.local()
         self._conns = []
         self._conn().executescript(SCHEMA)
@@ -51,6 +52,21 @@ class SQLiteStore(TraceStore):
             self._local.conn = c
             self._conns.append(c)
         return c
+
+    @contextmanager
+    def transaction(self):
+        """Group writes into one commit. Nested use joins the outer transaction."""
+        c = self._conn()
+        if c.in_transaction:
+            yield
+            return
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            c.execute("COMMIT")
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
 
     def close(self):
         for c in self._conns:
@@ -141,8 +157,7 @@ class SQLiteStore(TraceStore):
 
     def append_step(self, run_id, lane="main", **fields):
         c = self._conn()
-        c.execute("BEGIN IMMEDIATE")
-        try:
+        with self.transaction():
             top = c.execute(
                 "SELECT MAX(seq) FROM steps WHERE run_id=? AND lane=?", (run_id, lane)
             ).fetchone()[0]
@@ -159,10 +174,6 @@ class SQLiteStore(TraceStore):
                 f"INSERT INTO steps ({', '.join(STEP_COLS)}) VALUES ({', '.join('?' * len(STEP_COLS))})",
                 tuple(getattr(step, k) for k in STEP_COLS),
             )
-            c.execute("COMMIT")
-        except BaseException:
-            c.execute("ROLLBACK")
-            raise
         return step
 
     def _own_steps(self, run_id, lane):
@@ -225,27 +236,27 @@ class SQLiteStore(TraceStore):
 
     # blobs
 
-    def _blob_path(self, sha):
-        return self.root / "blobs" / sha[:2] / sha[2:]
-
     def put_blob(self, data):
         sha = digest(data)
-        path = self._blob_path(sha)
-        if not path.exists():
-            path.parent.mkdir(exist_ok=True)
-            tmp = path.with_name(f"{secrets.token_hex(8)}.tmp")
-            tmp.write_bytes(zstandard.ZstdCompressor(level=3).compress(data))
-            try:
-                os.replace(tmp, path)
-            except OSError:
-                # Windows refuses to replace a file another writer just created; same content, so fine.
-                tmp.unlink(missing_ok=True)
-                if not path.exists():
-                    raise
+        c = self._conn()
+        if c.execute("SELECT 1 FROM blobs WHERE sha=?", (sha,)).fetchone() is None:
+            c.execute(
+                "INSERT OR IGNORE INTO blobs (sha, data) VALUES (?,?)",
+                (sha, zstandard.ZstdCompressor(level=3).compress(data)),
+            )
         return sha
 
     def get_blob(self, sha):
-        return zstandard.ZstdDecompressor().decompress(self._blob_path(sha).read_bytes())
+        row = self._conn().execute("SELECT data FROM blobs WHERE sha=?", (sha,)).fetchone()
+        if row is None:
+            # Stores written before blobs moved into the database kept one file per blob.
+            packed = (self.root / "blobs" / sha[:2] / sha[2:]).read_bytes()
+        else:
+            packed = row[0]
+        return zstandard.ZstdDecompressor().decompress(packed)
+
+    def blob_bytes(self):
+        return self._conn().execute("SELECT COALESCE(SUM(LENGTH(data)), 0) FROM blobs").fetchone()[0]
 
     def put_json(self, obj):
         return self.put_blob(dumps(obj))

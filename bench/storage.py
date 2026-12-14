@@ -42,7 +42,7 @@ async def suite(client, prefix, source=None):
 
 
 def blob_bytes(root):
-    return sum(p.stat().st_size for p in (root / "blobs").rglob("*") if p.is_file())
+    return SQLiteStore(root).blob_bytes()
 
 
 async def main():
@@ -70,6 +70,7 @@ async def main():
                 data = store.get_blob(sha)
                 raw += len(data)
                 packed += len(cctx.compress(data))
+    store._conn().execute("PRAGMA wal_checkpoint(TRUNCATE)")
     db = (root / "trace.db").stat().st_size
 
     print(f"{steps} recorded steps ({CASES} cases x {STEPS} steps, recorded twice)")
@@ -77,7 +78,7 @@ async def main():
     print(f"zstd, no dedup:            {packed / steps:9.0f} bytes/step")
     print(f"zstd + dedup (first pass): {after_one / (steps / 2):9.0f} bytes/step")
     print(f"zstd + dedup (both):       {after_two / steps:9.0f} bytes/step")
-    print(f"sqlite metadata:           {db / steps:9.0f} bytes/step")
+    print(f"database file, everything: {db / steps:9.0f} bytes/step")
     print(f"record {record_s:.2f}s, replay {replay_s:.2f}s for {CASES * STEPS} steps (in-process, no network)")
 
 

@@ -81,19 +81,22 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
     def record(run, lane, body, request_hash, canon, response, t0, started, **extra):
         usage = extra.pop("usage", None) or {}
         pt, ot = usage.get("prompt_tokens"), usage.get("completion_tokens")
-        step = store.append_step(
-            run.id, lane,
-            kind="llm",
-            name=body.get("model"),
-            request_hash=store.put_blob(dumps(canon)),
-            response_hash=store.put_json(response) if response is not None else None,
-            started_at=started,
-            latency_ms=(time.perf_counter() - t0) * 1000,
-            prompt_tokens=pt,
-            output_tokens=ot,
-            cost_usd=cost_usd(body.get("model"), pt, ot, store.kv_get("prices")),
-            **extra,
-        )
+        latency_ms = (time.perf_counter() - t0) * 1000
+        # Both bodies and the step row go in as one commit.
+        with store.transaction():
+            step = store.append_step(
+                run.id, lane,
+                kind="llm",
+                name=body.get("model"),
+                request_hash=store.put_blob(dumps(canon)),
+                response_hash=store.put_json(response) if response is not None else None,
+                started_at=started,
+                latency_ms=latency_ms,
+                prompt_tokens=pt,
+                output_tokens=ot,
+                cost_usd=cost_usd(body.get("model"), pt, ot, store.kv_get("prices")),
+                **extra,
+            )
         assert step.request_hash == request_hash
         return step
 

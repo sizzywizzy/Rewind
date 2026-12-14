@@ -47,3 +47,9 @@ CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- Request and response bodies, zstd-compressed, keyed by the SHA-256 of the uncompressed bytes.
+CREATE TABLE IF NOT EXISTS blobs (
+  sha  TEXT PRIMARY KEY,
+  data BLOB NOT NULL
+);

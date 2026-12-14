@@ -75,16 +75,18 @@ class _Call:
             payload = {"error": {"type": type(error).__name__, "message": str(error)}}
         else:
             payload = {"result": result if raw else jsonable(self.dump(result) if self.dump else result)}
-        self.store.append_step(
-            self.handle.id, self.lane,
-            kind="tool",
-            name=self.name,
-            request_hash=self.store.put_blob(dumps(self.canon)),
-            response_hash=self.store.put_json(payload),
-            started_at=self.started,
-            latency_ms=(time.perf_counter() - self.t0) * 1000,
-            error=payload["error"]["type"] if error is not None else None,
-        )
+        latency_ms = (time.perf_counter() - self.t0) * 1000
+        with self.store.transaction():
+            self.store.append_step(
+                self.handle.id, self.lane,
+                kind="tool",
+                name=self.name,
+                request_hash=self.store.put_blob(dumps(self.canon)),
+                response_hash=self.store.put_json(payload),
+                started_at=self.started,
+                latency_ms=latency_ms,
+                error=payload["error"]["type"] if error is not None else None,
+            )
 
 
 def tool(fn=None, *, side_effect=False, name=None, dump=None, load=None):

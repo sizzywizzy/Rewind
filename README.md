@@ -99,7 +99,7 @@ pip install -e ".[dev]" && pytest
 
 70 tests, including: replay makes exactly 0 upstream calls, side-effect tools never re-run, parallel lanes replay 100 out of 100 times under random scheduling, and the API key never appears anywhere in the store.
 
-Recording adds about 6 ms per call at p50; a replayed step takes about 4 ms. Details and methodology in [BENCHMARKS.md](BENCHMARKS.md).
+Recording adds about 8 ms per call at p50 on a laptop, nearly all of it the extra HTTP hop; a replayed step costs about 1 ms more than a direct call. Details and methodology in [BENCHMARKS.md](BENCHMARKS.md).
 
 Pilot on a real pipeline: one 24-call run of [Lumen](https://github.com/sizzywizzy/Lumen), a multi-agent film production system, replayed with 0 model calls and identical output. The adapter that wires Lumen in without changing its code is in [examples/lumen_case_study](examples/lumen_case_study).
 

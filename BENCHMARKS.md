@@ -19,30 +19,43 @@ Single runs, not averaged. p99 figures moved by a factor of several between runs
 
 `python bench/proxy_overhead.py 1000`
 
-Fake upstream and proxy each run under uvicorn on localhost, in the same process as the client. 1,000 sequential requests per row after a 50-request warm-up, one keep-alive connection. The request carries a ~1 KB system prompt.
+Fake upstream and proxy each run under uvicorn on localhost, in the same process as the client. 1,000 sequential requests per row after a 50-request warm-up, one keep-alive connection. The request carries a ~1 KB system prompt and a different user message every time, so each recorded call stores new bodies.
 
-| Path | p50 (ms) | p99 (ms) |
-|---|---|---|
-| Direct to upstream | 3.10 | 4.92 |
-| Through proxy, recording | 9.18 | 15.52 |
-| Through proxy, replaying | 4.17 | 6.63 |
+Median of three runs, alternated with the previous version (commit `ceb7db0`) on the same workload:
 
-**Recording adds 6.1 ms at p50.** Replaying a step costs 4.2 ms in total and makes no upstream call.
+| Path | p50 before (ms) | p50 now (ms) | p99 now (ms) |
+|---|---|---|---|
+| Direct to upstream | 4.22 | 4.57 | 6.50 |
+| Through proxy, recording | 20.83 | 12.92 | 20.59 |
+| Through proxy, replaying | 10.06 | 6.08 | 10.09 |
+| **Recording overhead** | **16.1** | **8.3** | |
+| **Replay, over a direct call** | **4.6 to 8.3** | **0.7 to 1.5** | |
 
-An earlier 500-request run of the same script gave 8.4 ms of recording overhead at p50 and a p99 of 89 ms, so expect 6 to 9 ms and a long tail.
+The three runs gave 14.8, 16.7 and 16.1 ms of recording overhead before, and 8.3, 9.5 and 7.5 ms now.
 
-Where the recording cost comes from: one extra HTTP hop, canonicalizing and hashing the request, two blob writes (compress, write, rename) and one SQLite insert, all done synchronously before the response is returned.
+### What changed
+
+Profiling one recorded request showed 12 of its 13.5 ms going to the file system: each step created two small blob files (open, write, rename, and a directory on first use), and on this machine every new file is scanned by antivirus. SQLite accounted for under 1 ms.
+
+Bodies now live in a `blobs` table in the same database and are committed in one transaction with the step row. In the profiler the write went from 13.5 ms to 2.1 ms per step. It also means a step and its bodies are stored atomically, and blob paths no longer run into the Windows 260-character path limit.
+
+What is left is the extra HTTP hop. Time to first token, which involves no write at all, has the same overhead as a full recorded call, so the remaining cost is the proxy's own request to the upstream rather than storage.
+
+### Correction to earlier numbers
+
+An earlier version of this file reported 6.1 ms of recording overhead. That benchmark sent the identical request every time, so after the first call both bodies were deduplicated and nothing was written. It measured the cheapest case, not a real run. The "before" column above is the old code on the corrected workload.
 
 ## Time to first token
 
-Same script, `stream: true`, time until the first chunk reaches the client.
+Same script, `stream: true`, time until the first chunk reaches the client. Median of the same three runs.
 
-| Path | p50 (ms) | p99 (ms) |
+| Path | p50 before (ms) | p50 now (ms) |
 |---|---|---|
-| Direct | 3.53 | 5.68 |
-| Through proxy, recording | 8.80 | 12.38 |
+| Direct | 4.68 | 4.98 |
+| Through proxy, recording | 12.10 | 12.92 |
+| **TTFT overhead** | **7.4** | **7.9** |
 
-**TTFT overhead is 5.3 ms at p50.** Chunks are forwarded as they arrive; the blob and step are written after the stream ends, so this is the extra hop plus request hashing and routing.
+Unchanged, as expected: chunks are forwarded as they arrive and the step is written after the stream ends, so this is the extra hop plus request hashing and routing.
 
 ## Storage
 
@@ -56,25 +69,25 @@ Same script, `stream: true`, time until the first chunk reaches the client.
 | zstd, no dedup | 440 |
 | zstd + dedup, first recording | 440 |
 | zstd + dedup, both recordings | 220 |
-| SQLite metadata | 384 |
+| Whole database file (bodies, step rows, indexes) | 789 |
 
 - Compression gives about 7x. Dedup gave nothing on the first recording, because every request in a growing conversation is a distinct blob.
 - Dedup pays off across reruns: the second recording added no blob bytes at all.
-- A recorded step costs about 0.8 KB on disk the first time (blobs plus metadata) and about 0.4 KB when its bodies already exist.
+- Everything is one SQLite file: about 0.8 KB per recorded step across both recordings.
 - Replays and the replayed part of a fork store no step rows and no blobs.
 
 ## Replay cost
 
-Same script: replaying all 480 steps of one recording, in-process (no sockets).
+Same script: recording and then replaying all 480 steps of one suite, in-process (no sockets).
 
-| | Wall time | Per step |
+| | Before | Now |
 |---|---|---|
-| Record, first pass | 5.2 s | 10.8 ms |
-| Replay | 4.6 s and 11.2 s (two runs) | 9.7 to 23 ms |
+| Record, first pass | 6.7 s (13.9 ms per step) | 2.9 s (6.1 ms per step) |
+| Replay | 7.8 s (16.3 ms per step) | 1.4 s (2.9 ms per step) |
 
-Replay made 0 upstream calls. Profiling showed about 60% of replay time in opening blob files (6 ms per open), which is antivirus scanning of recently written files rather than Rewind's own work; the socket benchmark above, replaying one step repeatedly, saw 4 ms.
+Replay made 0 upstream calls. Before, most of replay time went to opening blob files; reading the bodies from SQLite removed that.
 
-This is not a replay speedup figure. Against a real model a step takes hundreds of milliseconds to seconds, so the speedup is roughly model latency divided by 4 to 20 ms. The Lumen pilot below is one real data point.
+This is not a replay speedup figure. Against a real model a step takes hundreds of milliseconds to seconds, so the speedup is roughly model latency divided by a few milliseconds. The Lumen pilot below is one real data point.
 
 ## Determinism
 
@@ -119,6 +132,6 @@ These need a multi-brief suite on a real model with enough quota. The suite in `
 |---|---|
 | Eval iteration cost | Dollars and wall time for a full live rerun vs `rewind eval` after a one-prompt change |
 | % of steps served from cache | Across a realistic sequence of prompt edits |
-| Overhead against a real provider | Same script with `--upstream` set to the provider, to confirm the 6 ms holds outside localhost |
+| Overhead against a real provider | Same script with `--upstream` set to the provider, to confirm the 8 ms holds outside localhost |
 
 The only cache figure so far is from the toy suite in `tests/test_evals.py`: changing the critic prompt reran 6 of 12 steps (50% served from the recording). It shows the mechanism works, not what a real pipeline would save.

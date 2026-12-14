@@ -38,7 +38,9 @@ def serve(app):
 def measure(client, url, n, headers=None, stream=False):
     times = []
     for i in range(n):
-        body = {**BODY, "stream": stream}
+        # A different request every time, as in a real run, so each one stores new bodies.
+        body = {"model": BODY["model"], "stream": stream,
+                "messages": BODY["messages"] + [{"role": "user", "content": f"Draft number {i}."}]}
         t0 = time.perf_counter()
         if stream:
             with client.stream("POST", url + "/chat/completions", json=body, headers=headers) as r:

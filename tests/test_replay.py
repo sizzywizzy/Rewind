@@ -2,6 +2,7 @@ import zstandard
 from fastapi.testclient import TestClient
 
 from conftest import agent, chat, make_proxy, record_headers, replay_headers
+from rewind.store import SQLiteStore
 from rewind.testing import fake_upstream
 
 
@@ -169,9 +170,10 @@ def test_api_key_never_reaches_disk(proxy, upstream, store_dir):
 
     needle = key.encode()
     files = [p for p in store_dir.rglob("*") if p.is_file()]
-    assert len(files) > 5
+    assert files
     for path in files:
-        data = path.read_bytes()
-        assert needle not in data, path
-        if "blobs" in path.parts:
-            assert needle not in zstandard.ZstdDecompressor().decompress(data), path
+        assert needle not in path.read_bytes(), path
+    blobs = SQLiteStore(store_dir)._conn().execute("SELECT data FROM blobs").fetchall()
+    assert len(blobs) > 5
+    for (packed,) in blobs:
+        assert needle not in zstandard.ZstdDecompressor().decompress(packed)

@@ -1,7 +1,9 @@
 import threading
 
 import pytest
+import zstandard
 
+from rewind.canonical import digest
 from rewind.store import SQLiteStore
 
 
@@ -30,11 +32,36 @@ def test_blobs_are_deduplicated_and_compressed(store):
     data = b"You are a strict critic. " * 400
     first, second = store.put_blob(data), store.put_blob(data)
     assert first == second
-    files = [p for p in (store.root / "blobs").rglob("*") if p.is_file()]
-    assert len(files) == 1
-    assert files[0].parent.name == first[:2] and files[0].name == first[2:]
-    assert files[0].stat().st_size < len(data) / 10
+    rows = store._conn().execute("SELECT sha, LENGTH(data) FROM blobs").fetchall()
+    assert [r[0] for r in rows] == [first]
+    assert rows[0][1] < len(data) / 10 and store.blob_bytes() == rows[0][1]
     assert store.get_blob(first) == data
+    assert not (store.root / "blobs").exists()
+
+
+def test_blob_files_from_older_stores_still_read(store):
+    data = b"written before blobs moved into the database"
+    sha = digest(data)
+    path = store.root / "blobs" / sha[:2] / sha[2:]
+    path.parent.mkdir(parents=True)
+    path.write_bytes(zstandard.ZstdCompressor().compress(data))
+    assert store.get_blob(sha) == data
+
+
+def test_transaction_commits_blobs_and_step_together(store):
+    run = store.create_run()
+    with pytest.raises(RuntimeError):
+        with store.transaction():
+            sha = store.put_blob(b"half written")
+            store.append_step(run.id, kind="llm", request_hash=sha, source="live")
+            raise RuntimeError("crash before commit")
+    assert store.lane_steps(run.id) == []
+    assert store.blob_bytes() == 0
+    with store.transaction():
+        sha = store.put_blob(b"whole")
+        store.append_step(run.id, kind="llm", request_hash=sha, source="live")
+    assert [s.request_hash for s in store.lane_steps(run.id)] == [sha]
+    assert store.get_blob(sha) == b"whole"
 
 
 def test_fork_reads_parent_without_copying(store):
