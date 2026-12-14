@@ -214,6 +214,6 @@ def render(d):
         f"summary: {s['identical']}/{s['total']} steps identical"
         f" | tokens {s['token_delta']:+d}"
         f" | cost {'-' if s['cost_delta'] < 0 else '+'}${abs(s['cost_delta']):.3f}"
-        f" | latency {s['latency_delta_ms'] / 1000:+.1f}s"
+        f" | latency {round(s['latency_delta_ms'] / 1000, 1) + 0:+.1f}s"
     )
     return "\n".join(out)
