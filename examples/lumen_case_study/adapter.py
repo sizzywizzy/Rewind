@@ -6,6 +6,7 @@ and fans work out to threads with llm.map_concurrent. Both are wrapped here.
     LUMEN_DIR         path to a checkout of https://github.com/sizzywizzy/Lumen
     REWIND_PROXY      proxy address (default http://127.0.0.1:8787)
     LUMEN_TPM_BUDGET  tokens per minute to allow per model on live calls (default 6500)
+    LUMEN_OTPM_BUDGET output tokens per minute for models that cap it, as model=limit,model=limit
 """
 import contextvars
 import itertools
@@ -18,6 +19,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 import rewind
+from rewind.canonical import hash_request
 from rewind.sdk.context import _lane, get_store
 
 LUMEN_DIR = Path(os.environ["LUMEN_DIR"]).resolve()
@@ -36,12 +38,29 @@ _fanouts = {}
 # Free tiers meter tokens per minute per model; stay under it instead of collecting 429s.
 TPM_BUDGET = int(os.environ.get("LUMEN_TPM_BUDGET", "6500"))
 _spent = defaultdict(deque)
+
+# Some models also cap output tokens per minute, far lower: "model=limit,model=limit".
+OUTPUT_BUDGET = {
+    model: int(limit)
+    for model, _, limit in (
+        pair.partition("=") for pair in os.environ.get("LUMEN_OTPM_BUDGET", "").split(",") if pair
+    )
+}
+_written = defaultdict(deque)
 _lock = threading.Lock()
 
 
-def _is_live(run, lane):
+def _is_live(run, lane, payload):
+    """Whether this call will reach the provider: recording, already diverged, or about to diverge."""
     store = get_store()
-    return store.get_run(run.id).mode == "record" or store.get_cursor(run.id, lane)[1]
+    row = store.get_run(run.id)
+    if row.mode == "record":
+        return True
+    pos, live = store.get_cursor(run.id, lane)
+    if live:
+        return True
+    recorded = store.get_step(row.parent_run_id, lane, pos)
+    return recorded is None or recorded.request_hash != hash_request(payload, store.kv_get("scrubbers") or [])
 
 
 def _wait_for_budget(model, estimate):
@@ -59,16 +78,49 @@ def _wait_for_budget(model, estimate):
         time.sleep(wait)
 
 
+def _reserve_output(model, prompt_tokens):
+    """Hold a live call until the model's output-tokens-per-minute window has room for the reply."""
+    limit = OUTPUT_BUDGET.get(model)
+    if limit is None:
+        return None
+    expected = 800 if prompt_tokens > 150 else 150
+    while True:
+        with _lock:
+            now = time.monotonic()
+            window = _written[model]
+            while window and now - window[0][0] > 60:
+                window.popleft()
+            if not window or sum(entry[1] for entry in window) + expected <= limit:
+                entry = [now, expected]
+                window.append(entry)
+                return entry
+            wait = 60 - (now - window[0][0]) + 0.5
+        time.sleep(wait)
+
+
 def post_via_rewind(url, payload, headers):
     run = rewind.current_run()
     if run is None or not any(url == base + SUFFIX for base in UPSTREAMS):
         return _post_json(url, payload, headers)
     lane = rewind.current_lane()
-    if _is_live(run, lane):
+    if _is_live(run, lane, payload):
         # Rough size of the call: prompt characters / 4, plus room for the reply.
-        _wait_for_budget(payload.get("model"), len(json.dumps(payload)) // 4 + 900)
+        prompt_tokens = len(json.dumps(payload)) // 4
+        _wait_for_budget(payload.get("model"), prompt_tokens + 900)
+        reserved = _reserve_output(payload.get("model"), prompt_tokens)
+    else:
+        reserved = None
     headers = {**headers, **rewind.headers(), "X-Rewind-Upstream": url[: -len(SUFFIX)]}
-    return _post_json(PROXY + "/v1" + SUFFIX, payload, headers)
+    try:
+        response = _post_json(PROXY + "/v1" + SUFFIX, payload, headers)
+    except Exception:
+        if reserved:
+            reserved[1] = 0
+        raise
+    if reserved:
+        # Replace the guess with what the reply actually used.
+        reserved[1] = (response.get("usage") or {}).get("completion_tokens", reserved[1])
+    return response
 
 
 def map_with_lanes(items, worker, max_workers=None):

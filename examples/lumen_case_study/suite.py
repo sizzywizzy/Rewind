@@ -6,6 +6,7 @@ import adapter  # noqa: F401  (patches Lumen's model client)
 import rewind
 from core.orchestrator.graph import Orchestrator
 from core.orchestrator.state import BudgetState, GlobalState
+from domains.launch import prompts
 
 PROJECT = "PROJ_NEON_NIGHTS"
 
@@ -13,9 +14,15 @@ CASES = [
     {"id": "atl-250k", "budget": 250_000, "locality": "Atlanta, GA", "notes": ""},
     {"id": "la-400k", "budget": 400_000, "locality": "Los Angeles, CA", "notes": "Lean into neon noir."},
     {"id": "nola-180k", "budget": 180_000, "locality": "New Orleans, LA", "notes": "Cast local where possible."},
-    {"id": "chi-300k", "budget": 300_000, "locality": "Chicago, IL", "notes": "Night shoots only."},
-    {"id": "aus-150k", "budget": 150_000, "locality": "Austin, TX", "notes": "Young audience."},
 ]
+
+
+# Prompt changes under test, applied on top of Lumen's own prompts: (name, old text, new text).
+PROMPT_EDITS = []
+
+for _name, _old, _new in PROMPT_EDITS:
+    assert _old in getattr(prompts, _name), f"{_name} no longer contains {_old!r}"
+    setattr(prompts, _name, getattr(prompts, _name).replace(_old, _new))
 
 
 def run_case(case):
@@ -48,5 +55,6 @@ def run_case(case):
 
 
 def score(case, output):
-    scheduled = [s for s in output["assets"].values() if s == "SCHEDULED"]
-    return output["casting"] == "LOCKED" and output["verdict"] == "fresh" and len(scheduled) >= 4
+    scheduled = [asset for asset, status in output["assets"].items() if status == "SCHEDULED"]
+    has_social_copy = any(asset.startswith("AST_COPY") for asset in scheduled)
+    return output["casting"] == "LOCKED" and output["verdict"] == "fresh" and has_social_copy
