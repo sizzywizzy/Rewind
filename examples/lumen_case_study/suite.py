@@ -55,6 +55,13 @@ def run_case(case):
 
 
 def score(case, output):
+    """True or False, or None when the run cannot be judged.
+
+    Under rate limits Lumen finishes a phase on built-in sample output and reports success. A
+    marketing phase that did so says nothing about the prompt under test, so it is inconclusive.
+    """
+    if output["model_use"].get("phase6", {}).get("sample"):
+        return None
     scheduled = [asset for asset, status in output["assets"].items() if status == "SCHEDULED"]
     has_social_copy = any(asset.startswith("AST_COPY") for asset in scheduled)
     return output["casting"] == "LOCKED" and output["verdict"] == "fresh" and has_social_copy

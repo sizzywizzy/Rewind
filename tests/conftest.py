@@ -9,6 +9,8 @@ from rewind.testing import fake_upstream
 
 MODEL = "gpt-4o-mini"
 
+pytest_plugins = ["pytester"]
+
 
 @pytest.fixture
 def store_dir(tmp_path):
@@ -17,7 +19,8 @@ def store_dir(tmp_path):
 
 @pytest.fixture(autouse=True)
 def sdk(store_dir, monkeypatch):
-    for var in ("REWIND_RUN", "REWIND_STORE", "REWIND_PROXY", "REWIND_UPSTREAM"):
+    for var in ("REWIND_RUN", "REWIND_STORE", "REWIND_PROXY", "REWIND_UPSTREAM",
+                "REWIND_ANTHROPIC_UPSTREAM"):
         monkeypatch.delenv(var, raising=False)
     rewind.init(store=store_dir)
     yield
@@ -38,7 +41,8 @@ def upstream():
 
 def make_proxy(store_dir, upstream, **kwargs):
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=upstream))
-    return create_app(store_dir, upstream="http://fake/v1", client=client, **kwargs)
+    return create_app(store_dir, upstream="http://fake/v1", anthropic_upstream="http://fake/v1",
+                      client=client, **kwargs)
 
 
 @pytest.fixture

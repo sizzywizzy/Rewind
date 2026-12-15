@@ -9,6 +9,17 @@ description = "Record, replay, fork, diff and bisect LLM agent runs"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
+authors = [{ name = "sizzywizzy" }]
+keywords = ["llm", "agents", "replay", "debugging", "evals", "testing", "proxy"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: Pytest",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Debuggers",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.29",
@@ -21,10 +32,17 @@ dependencies = [
 
 [project.optional-dependencies]
 openai = ["openai>=1.30"]
-dev = ["pytest>=8", "hypothesis>=6"]
+dev = ["pytest>=8", "hypothesis>=6", "openai>=1.30"]
+
+[project.urls]
+Homepage = "https://github.com/sizzywizzy/Rewind"
+Benchmarks = "https://github.com/sizzywizzy/Rewind/blob/main/BENCHMARKS.md"
 
 [project.scripts]
 rewind = "rewind.cli:app"
+
+[project.entry-points.pytest11]
+rewind = "rewind.pytest_plugin"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/rewind"]
@@ -32,3 +50,6 @@ packages = ["src/rewind"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "examples", "bench", "docs/*.md", "README.md", "BENCHMARKS.md", "LICENSE"]

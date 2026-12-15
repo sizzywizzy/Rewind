@@ -10,7 +10,7 @@ from .sdk import context
 class CaseResult:
     case: str
     run_id: str
-    passed: bool
+    passed: bool | None  # None: the scorer could not judge this run
     error: str | None
     live: int
     cached: int
@@ -48,6 +48,8 @@ def latest_run(store, case, version=None, ok_only=True):
     if version is not None:
         tags["prompt_version"] = version
     for run in store.list_runs(tags=tags):
+        if ok_only and "passed" in run.tags and run.tags["passed"] is None:
+            continue  # an inconclusive run is not a recording worth building on
         if run.status == "ok" or (not ok_only and run.status != "running"):
             return run
     return None
@@ -73,7 +75,10 @@ def run_suite(suite, tag, base=None, only=None):
                 handle.set_output(output)
         except Exception as e:
             error = f"{type(e).__name__}: {e}"
-        passed = error is None and bool(suite.score(case, output))
+        passed = False
+        if error is None:
+            verdict = suite.score(case, output)
+            passed = None if verdict is None else bool(verdict)
         handle.tag(passed=passed)
         steps = list(store.iter_steps(handle.id))
         live = [s for s in steps if s.source == "live"]
@@ -93,7 +98,8 @@ def totals(results):
     cost_live = sum(r.cost_live for r in results)
     return {
         "cases": len(results),
-        "passed": sum(r.passed for r in results),
+        "passed": sum(r.passed is True for r in results),
+        "inconclusive": sum(r.passed is None for r in results),
         "live": live,
         "steps": steps,
         "cached_pct": round(100 * (steps - live) / steps) if steps else 0,

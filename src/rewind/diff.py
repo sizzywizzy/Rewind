@@ -110,6 +110,8 @@ def describe(old, new):
     old, new = old or {}, new or {}
     if "tool" in new or "tool" in old:
         return f"tool args: {new.get('tool') or old.get('tool')}"
+    if old.get("system") != new.get("system"):
+        return "system prompt"
     om, nm = old.get("messages", []), new.get("messages", [])
     for i in range(min(len(om), len(nm))):
         if om[i] != nm[i]:

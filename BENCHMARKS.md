@@ -165,7 +165,7 @@ live calls: 13 of 153 (92% served from cache)
 
 It named the right commit in 3 min 57 s with 13 provider calls across two probed commits.
 
-The attribution rests on one brief, not three. While probing the bad commit, two of the three briefs had their copywriter call rejected by the provider's output-token limit; Lumen fell back to its built-in sample copy, which has captions, so those two probes passed. Only `la-400k` reproduced the failure at the bad commit and passed at the harmless one. The commit is correct, but a suite on a rate-limited tier should treat a run that fell back to sample output as inconclusive rather than as a pass. This one does not yet.
+The attribution rests on one brief, not three. While probing the bad commit, two of the three briefs had their copywriter call rejected by the provider's output-token limit; Lumen fell back to its built-in sample copy, which has captions, so those two probes passed. Only `la-400k` reproduced the failure at the bad commit and passed at the harmless one. The commit is correct, but a run that fell back to sample output should not have counted as a pass. Since this study the suite returns "inconclusive" for such a run, and `rewind bisect` reports an inconclusive probe instead of searching past it. The bisect above has not been rerun with that change.
 
 ### What the recordings showed about Lumen
 

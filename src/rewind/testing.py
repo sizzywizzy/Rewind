@@ -1,4 +1,7 @@
-"""Deterministic fake OpenAI-compatible upstream for tests, examples and benchmarks."""
+"""Deterministic fake upstream for tests, examples and benchmarks.
+
+Speaks OpenAI chat completions and the Anthropic Messages API.
+"""
 import hashlib
 import json
 
@@ -49,6 +52,47 @@ def fake_upstream(vary=False):
                 yield chunk({"content": word + " "})
             yield chunk({}, finish="stop", usage=usage)
             yield "data: [DONE]\n\n"
+
+        return StreamingResponse(gen(), media_type="text/event-stream")
+
+    @app.post("/v1/messages")
+    async def messages(request: Request):
+        body = await request.json()
+        app.state.calls += 1
+        app.state.auth = request.headers.get("x-api-key")
+        turns = body.get("messages", [])
+        last = turns[-1].get("content") if turns else ""
+        if isinstance(last, str) and "FAIL" in last:
+            return JSONResponse(
+                {"type": "error", "error": {"type": "api_error", "message": "boom"}}, status_code=500)
+
+        key = hashlib.sha256(
+            json.dumps([body.get("model"), body.get("system"), turns], sort_keys=True).encode()
+        ).hexdigest()[:12]
+        text = f"reply {key}" + (f" #{app.state.calls}" if vary else "")
+        usage = {"input_tokens": 10 * len(turns), "output_tokens": 5}
+        message = {"id": f"msg_{key}", "type": "message", "role": "assistant",
+                   "model": body.get("model"), "content": [{"type": "text", "text": text}],
+                   "stop_reason": "end_turn", "stop_sequence": None, "usage": usage}
+        if not body.get("stream"):
+            return message
+
+        def event(payload):
+            return f"event: {payload['type']}\ndata: {json.dumps(payload)}\n\n"
+
+        async def gen():
+            yield event({"type": "message_start", "message": {
+                **message, "content": [], "stop_reason": None, "usage": {**usage, "output_tokens": 0}}})
+            yield event({"type": "content_block_start", "index": 0,
+                         "content_block": {"type": "text", "text": ""}})
+            for word in text.split(" "):
+                yield event({"type": "content_block_delta", "index": 0,
+                             "delta": {"type": "text_delta", "text": word + " "}})
+            yield event({"type": "content_block_stop", "index": 0})
+            yield event({"type": "message_delta",
+                         "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                         "usage": {"output_tokens": 5}})
+            yield event({"type": "message_stop"})
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 

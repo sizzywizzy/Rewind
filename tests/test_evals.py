@@ -24,6 +24,8 @@ def plan(brief):
 def critic(prompt, plan, n):
     if "lenient" in prompt:
         return True
+    if "unsure" in prompt and n % 2:
+        return None
     return n % 2 == 0
 
 
@@ -35,6 +37,8 @@ def run_case(case):
 
 
 def score(case, output):
+    if output["approved"] is None:
+        return None  # the run cannot be judged
     return output["approved"] == case["expected"]
 '''
 
@@ -110,6 +114,35 @@ def test_bisect_finds_flipped_cases_and_the_culprit_commit(repo):
     assert f'culprit commit: {culprit[:7]} "soften critic tone"' in text
     assert "served from cache" in text
     assert repo.git("worktree", "list").count("\n") == 0
+
+
+def test_inconclusive_runs_are_neither_passes_nor_baselines(repo):
+    assert repo.rewind("eval", "--suite", "evals", "--tag", "v1").returncode == 0
+    (repo.root / "evals/prompts.py").write_text('CRITIC = "unsure"\n')
+    out = repo.rewind("eval", "--suite", "evals", "--tag", "v2", "--base", "v1")
+    assert "v2: 3/6 passed, 3 inconclusive" in out.stdout
+    assert out.stdout.count("????") == 3
+
+    # A later run does not build on the three recordings nobody could judge.
+    data = json.loads(repo.rewind("eval", "--suite", "evals", "--tag", "v3", "--base", "v2", "--json").stdout)
+    by_case = {r["case"]: r for r in data["results"]}
+    assert (by_case["c0"]["live"], by_case["c0"]["cached"]) == (0, 2)
+    assert (by_case["c1"]["live"], by_case["c1"]["cached"]) == (2, 0)
+    assert data["totals"]["inconclusive"] == 3
+
+
+def test_bisect_does_not_guess_past_an_inconclusive_commit(repo):
+    assert repo.rewind("eval", "--suite", "evals", "--tag", "v1").returncode == 0
+    unsure = repo.commit("hedge the critic", **{"evals/prompts.py": 'CRITIC = "unsure"\n'})
+    head = repo.commit("soften critic tone", **{"evals/prompts.py": 'CRITIC = "lenient"\n'})
+
+    out = repo.rewind("bisect", "--suite", "evals", "--good", "v1", "--bad", "v2",
+                      "--commits", f"{repo.good}..{head}")
+    assert out.returncode == 1, out.stderr
+    assert "3 of 6 cases regressed (v1 -> v2)" in out.stdout
+    for case in ("c1", "c3", "c5"):
+        assert f"{case}  inconclusive at {unsure[:7]}; rerun to place it" in out.stdout
+    assert "culprit commit" not in out.stdout
 
 
 def test_bisect_without_baseline_explains_itself(repo):

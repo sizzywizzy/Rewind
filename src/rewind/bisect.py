@@ -17,6 +17,14 @@ def _git(repo, *args):
     return out.stdout.strip()
 
 
+class Inconclusive(Exception):
+    """The suite's scorer could not judge a case at this commit, so the search cannot continue."""
+
+    def __init__(self, sha):
+        super().__init__(sha)
+        self.sha = sha
+
+
 def find_flipped(store, cases, good, bad):
     """Cases that passed at `good` and fail at `bad` -> [(case, good_run, bad_run)]."""
     flipped = []
@@ -57,7 +65,7 @@ def bisect_commits(repo, suite, good, rev_range, cases):
     suite_rel = os.path.relpath(suite_path(suite).resolve(), repo).replace(os.sep, "/")
     commits = _git(repo, "rev-list", "--reverse", rev_range).split()
     if not commits:
-        return {}, []
+        return {}, [], {}
     probes, probe_totals = {}, []
 
     def fails(index, cid):
@@ -65,22 +73,29 @@ def bisect_commits(repo, suite, good, rev_range, cases):
         if sha not in probes:
             probes[sha], t = _probe(repo, suite_rel, sha, good, cases)
             probe_totals.append(t)
-        return probes[sha].get(cid) is False
+        verdict = probes[sha].get(cid)
+        if verdict is None:
+            raise Inconclusive(sha)
+        return verdict is False
 
-    culprits = {}
+    culprits, unknown = {}, {}
     for cid in cases:
         lo, hi = 0, len(commits) - 1
-        if not fails(hi, cid):
+        try:
+            if not fails(hi, cid):
+                continue
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if fails(mid, cid):
+                    hi = mid
+                else:
+                    lo = mid + 1
+        except Inconclusive as e:
+            unknown[cid] = e.sha
             continue
-        while lo < hi:
-            mid = (lo + hi) // 2
-            if fails(mid, cid):
-                hi = mid
-            else:
-                lo = mid + 1
         sha = commits[lo]
         culprits[cid] = (sha, _git(repo, "log", "-1", "--format=%s", sha))
-    return culprits, probe_totals
+    return culprits, probe_totals, unknown
 
 
 def run_bisect(suite, good, bad, rev_range=None, repo="."):
@@ -107,14 +122,18 @@ def run_bisect(suite, good, bad, rev_range=None, repo="."):
             lines.append(f"  {cid}  same requests, different outcome")
 
     if flipped and rev_range:
-        culprits, probe_totals = bisect_commits(repo, suite, good, rev_range, [c for c, _, _ in flipped])
+        culprits, probe_totals, unknown = bisect_commits(
+            repo, suite, good, rev_range, [c for c, _, _ in flipped])
         all_totals += probe_totals
         by_commit = {}
         for cid, (sha, subject) in culprits.items():
             by_commit.setdefault((sha, subject), []).append(cid)
         for (sha, subject), cids in by_commit.items():
-            suffix = "" if len(by_commit) == 1 else f"  [{', '.join(cids)}]"
+            whole = len(by_commit) == 1 and not unknown
+            suffix = "" if whole else f"  [{', '.join(cids)}]"
             lines.append(f'culprit commit: {sha[:7]} "{subject}"{suffix}')
+        for cid, sha in unknown.items():
+            lines.append(f"  {cid}  inconclusive at {sha[:7]}; rerun to place it")
 
     if all_totals:
         merged = {k: sum(t[k] for t in all_totals) for k in ("live", "steps", "cost_live", "cost_full")}

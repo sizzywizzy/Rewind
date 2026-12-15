@@ -1,8 +1,4 @@
-import os
-
 import httpx
-
-DEFAULT_UPSTREAM = "https://api.openai.com/v1"
 
 # USD per 1M tokens (input, output). Override with `rewind price`.
 PRICES = {
@@ -19,16 +15,6 @@ def make_client():
         timeout=httpx.Timeout(600, connect=10),
         limits=httpx.Limits(max_connections=200, max_keepalive_connections=50),
     )
-
-
-def upstream_url(headers, configured=None):
-    base = (
-        headers.get("x-rewind-upstream")
-        or configured
-        or os.environ.get("REWIND_UPSTREAM")
-        or DEFAULT_UPSTREAM
-    )
-    return base.rstrip("/") + "/chat/completions"
 
 
 def forward_headers(headers):

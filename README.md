@@ -11,7 +11,7 @@ Rewind sits between your agent and its LLM and tool calls and records every step
 - **Diff** two runs and see the step where they diverged
 - **Bisect** a prompt change that broke your evals, down to the case, step and commit
 
-![demo](docs/demo.gif)
+![demo](https://raw.githubusercontent.com/sizzywizzy/Rewind/main/docs/demo.gif)
 
 ## Quick start
 
@@ -32,13 +32,13 @@ rewind fork <run> --at 0 --lane critic --edit prompt.txt -- python examples/mini
 rewind diff <run> <fork>
 ```
 
-For a real provider, point `--upstream` at its OpenAI-compatible base URL. Your `Authorization` header is forwarded and never written to disk.
+For a real provider, point `--upstream` at its OpenAI-compatible base URL. The proxy also speaks the Anthropic Messages API at `/v1/messages` (`--anthropic-upstream`, default `https://api.anthropic.com/v1`). Your `Authorization` or `x-api-key` header is forwarded and never written to disk.
 
 ## How it works
 
 Two integration points share one trace store (SQLite plus zstd-compressed, content-addressed blobs):
 
-- **HTTP proxy** for LLM calls. Set your client's `base_url` to Rewind; no code changes.
+- **HTTP proxy** for LLM calls. Set your client's `base_url` to Rewind; no code changes. With the OpenAI SDK, `rewind.client()` does that and tags each call with the current run and lane.
 - **Python SDK** for tool calls, which a proxy can't see.
 
 ```python
@@ -81,7 +81,7 @@ Without the SDK, control the proxy per request with `X-Rewind-Run`, `X-Rewind-Mo
 
 ## Evals and bisect
 
-A suite is a Python file with `CASES`, `run_case(case)` and `score(case, output)`. `rewind eval` forks each case from its last recording, so only steps after the first changed request cost anything. `rewind bisect` then finds what broke:
+A suite is a Python file with `CASES`, `run_case(case)` and `score(case, output)`; `score` may return `None` for a run it cannot judge, which counts as neither pass nor fail. `rewind eval` forks each case from its last recording, so only steps after the first changed request cost anything. `rewind bisect` then finds what broke:
 
 ```
 3 of 6 cases regressed (v1 -> v2)
@@ -91,21 +91,32 @@ A suite is a Python file with `CASES`, `run_case(case)` and `score(case, output)
 culprit commit: 8467fdf "soften critic tone"
 ```
 
+## pytest plugin
+
+Installing Rewind adds a `rewind_run` fixture. The first run of a test records its LLM and tool calls; later runs replay them strictly, so the test is fast, free and fails with a divergence report when the agent's requests change.
+
+```python
+def test_agent(rewind_run):
+    assert my_agent("brief") == "expected"
+```
+
+`pytest --rewind=record` records again, `--rewind=replay` refuses to record (for CI), `--rewind=off` runs live.
+
 ## Tests and benchmarks
 
 ```bash
 pip install -e ".[dev]" && pytest
 ```
 
-70 tests, including: replay makes exactly 0 upstream calls, side-effect tools never re-run, parallel lanes replay 100 out of 100 times under random scheduling, and the API key never appears anywhere in the store.
+93 tests, including: replay makes exactly 0 upstream calls, side-effect tools never re-run, parallel lanes replay 100 out of 100 times under random scheduling, and the API key never appears anywhere in the store.
 
-Recording adds about 8 ms per call at p50 on a laptop, nearly all of it the extra HTTP hop; a replayed step costs about 1 ms more than a direct call. Details and methodology in [BENCHMARKS.md](BENCHMARKS.md).
+Recording adds about 8 ms per call at p50 on a laptop, nearly all of it the extra HTTP hop; a replayed step costs about 1 ms more than a direct call. Details and methodology in [BENCHMARKS.md](BENCHMARKS.md); how the overhead was halved is written up in [docs/overhead.md](docs/overhead.md).
 
 Case study on [Lumen](https://github.com/sizzywizzy/Lumen), a multi-agent film production system: after a one-line prompt change, `rewind eval` reran a 3-brief suite with 5 provider calls instead of 75 (89% fewer tokens), caught the regression, and `rewind bisect` named the commit. Details and caveats are in [BENCHMARKS.md](BENCHMARKS.md); the adapter that wires Lumen in without changing its code is in [examples/lumen_case_study](examples/lumen_case_study).
 
 ## Limitations
 
-- Only `POST /v1/chat/completions` is proxied.
+- Two endpoints are proxied: `POST /v1/chat/completions` and `POST /v1/messages`. OpenAI's `/v1/responses` is not.
 - Once a lane goes live in a fork, the rest of that lane is live.
 - Local, single-developer store. This is not a hosted observability platform.
 - Rewind doesn't make LLMs deterministic; it replays what they already said.

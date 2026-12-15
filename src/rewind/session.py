@@ -78,9 +78,11 @@ def route(store, run_id, lane, kind, name, request, request_hash):
     raise Divergence(run.id, lane, pos, report)
 
 
-def apply_edit(body, edit):
-    """Apply a fork edit to a chat request body."""
+def apply_edit(body, edit, system_in_messages=True):
+    """Apply a fork edit to a request body. Some APIs carry the system prompt as a top-level field."""
     messages = [dict(m) for m in body.get("messages", [])]
+    if "system" in edit and not system_in_messages:
+        return {**body, "system": edit["system"]}
     if "system" in edit:
         for m in messages:
             if m.get("role") in ("system", "developer"):

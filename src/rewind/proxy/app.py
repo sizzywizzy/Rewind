@@ -12,16 +12,19 @@ from ..diff import diff_runs, render
 from ..session import Divergence, Hit, apply_edit, route
 from ..store import SQLiteStore, now_iso
 from . import streaming
-from .upstream import cost_usd, forward_headers, make_client, upstream_url
+from .dialects import ANTHROPIC_MESSAGES, OPENAI_CHAT
+from .upstream import cost_usd, forward_headers, make_client
 
 UI_DIR = Path(__file__).parent.parent / "ui"
 SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
-def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle_seconds=30.0):
+def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle_seconds=30.0,
+               anthropic_upstream=None):
     store = store if isinstance(store, SQLiteStore) else SQLiteStore(store)
     owns_client = client is None
     implicit = {}  # (mode, source) -> [run_id, last_used]
+    upstreams = {OPENAI_CHAT.name: upstream, ANTHROPIC_MESSAGES.name: anthropic_upstream}
 
     @asynccontextmanager
     async def lifespan(app):
@@ -103,23 +106,23 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
     def tag(run, lane, source):
         return {"X-Rewind-Run": run.id, "X-Rewind-Lane": lane, "X-Rewind-Source": source}
 
-    def serve_recorded(rec, want_stream, realtime_, headers):
+    def serve_recorded(dialect, rec, want_stream, realtime_, headers):
         if "chunks" in rec:
             if want_stream:
                 return StreamingResponse(
                     streaming.emit(rec["chunks"], realtime_),
                     media_type="text/event-stream", headers={**SSE_HEADERS, **headers})
             text = "".join(t for _, t in rec["chunks"])
-            return JSONResponse(streaming.assemble(streaming.parse_events(text)), headers=headers)
+            return JSONResponse(dialect.assemble(streaming.parse_events(text)), headers=headers)
         if want_stream and rec["status"] == 200:
-            chunks = [[0, c] for c in streaming.synthesize(rec["body"])]
+            chunks = [[0, c] for c in dialect.synthesize(rec["body"])]
             return StreamingResponse(
                 streaming.emit(chunks), media_type="text/event-stream",
                 headers={**SSE_HEADERS, **headers})
         return JSONResponse(rec["body"], status_code=rec["status"], headers=headers)
 
-    async def passthrough(request, body):
-        url = upstream_url(request.headers, upstream)
+    async def passthrough(dialect, request, body):
+        url = dialect.upstream_url(request.headers, upstreams[dialect.name])
         fwd = forward_headers(request.headers)
         if body.get("stream"):
             req = get_client().build_request("POST", url, json=body, headers=fwd)
@@ -139,10 +142,17 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request):
+        return await handle(OPENAI_CHAT, request)
+
+    @app.post("/v1/messages")
+    async def messages(request: Request):
+        return await handle(ANTHROPIC_MESSAGES, request)
+
+    async def handle(dialect, request):
         body = await request.json()
         headers = request.headers
         if headers.get("x-rewind-mode") == "passthrough":
-            return await passthrough(request, body)
+            return await passthrough(dialect, request, body)
 
         run = run_for(headers)
         lane = headers.get("x-rewind-lane", "main")
@@ -162,14 +172,14 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
         if isinstance(decision, Hit):
             rec = store.get_json(decision.step.response_hash)
             rt = realtime or bool(run.spec.get("realtime")) or headers.get("x-rewind-realtime") == "1"
-            return serve_recorded(rec, want_stream, rt, tag(run, lane, "replayed"))
+            return serve_recorded(dialect, rec, want_stream, rt, tag(run, lane, "replayed"))
 
         if decision.edit:
-            body = apply_edit(body, decision.edit)
+            body = apply_edit(body, decision.edit, system_in_messages=dialect.system_in_messages)
             canon = canonical_request(body, scrubbers)
             request_hash = digest(dumps(canon))
 
-        url = upstream_url(headers, upstream)
+        url = dialect.upstream_url(headers, upstreams[dialect.name])
         fwd = forward_headers(headers)
         started, t0 = now_iso(), time.perf_counter()
         out_headers = tag(run, lane, "live")
@@ -185,7 +195,7 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
             payload = _payload(r)
             record(run, lane, body, request_hash, canon,
                    {"status": r.status_code, "body": payload}, t0, started,
-                   usage=payload.get("usage") if isinstance(payload, dict) else None,
+                   usage=dialect.usage(payload) if isinstance(payload, dict) else None,
                    error=None if r.status_code < 400 else f"HTTP {r.status_code}")
             if "retry-after" in r.headers:
                 out_headers["Retry-After"] = r.headers["retry-after"]
@@ -206,7 +216,7 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
             payload = _payload(r)
             record(run, lane, body, request_hash, canon,
                    {"status": r.status_code, "body": payload}, t0, started,
-                   usage=payload.get("usage") if isinstance(payload, dict) else None,
+                   usage=dialect.usage(payload) if isinstance(payload, dict) else None,
                    error=None if r.status_code < 400 else f"HTTP {r.status_code}")
             return JSONResponse(payload, status_code=r.status_code, headers=out_headers)
 
@@ -227,8 +237,8 @@ def create_app(store=".rewind", upstream=None, client=None, realtime=False, idle
                 text = "".join(t for _, t in chunks)
                 record(run, lane, body, request_hash, canon, {"chunks": chunks}, t0, started,
                        ttft_ms=ttft,
-                       usage=streaming.usage_of(streaming.parse_events(text)),
-                       error=None if streaming.is_complete(text) else "stream ended early")
+                       usage=dialect.stream_usage(streaming.parse_events(text)),
+                       error=None if dialect.is_complete(text) else "stream ended early")
 
         return StreamingResponse(relay(), media_type="text/event-stream",
                                  headers={**SSE_HEADERS, **out_headers})

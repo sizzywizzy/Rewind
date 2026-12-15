@@ -42,6 +42,8 @@ def proxy(
     port: int = 8787,
     host: str = "127.0.0.1",
     upstream: Optional[str] = typer.Option(None, help="Upstream base URL, e.g. https://api.openai.com/v1"),
+    anthropic_upstream: Optional[str] = typer.Option(
+        None, help="Upstream base URL for /v1/messages, e.g. https://api.anthropic.com/v1"),
     realtime: bool = typer.Option(False, help="Replay streams with their recorded timing"),
     store: Optional[str] = StoreOpt,
 ):
@@ -51,7 +53,8 @@ def proxy(
     from .proxy import create_app
 
     path = store or os.environ.get("REWIND_STORE") or ".rewind"
-    uvicorn.run(create_app(path, upstream=upstream, realtime=realtime),
+    uvicorn.run(create_app(path, upstream=upstream, realtime=realtime,
+                           anthropic_upstream=anthropic_upstream),
                 host=host, port=port, log_level="warning")
 
 
@@ -229,10 +232,12 @@ def eval_(
         typer.echo(json.dumps(evals.as_json(results)))
         return
     for r in results:
-        line = f"  {r.case}  {'pass' if r.passed else 'FAIL'}  {r.run_id}  {r.live} live / {r.cached} cached"
+        verdict = {True: "pass", False: "FAIL", None: "????"}[r.passed]
+        line = f"  {r.case}  {verdict}  {r.run_id}  {r.live} live / {r.cached} cached"
         typer.echo(line + (f"  {r.error}" if r.error else ""))
     t = evals.totals(results)
-    typer.echo(f"{tag}: {t['passed']}/{t['cases']} passed")
+    unsure = f", {t['inconclusive']} inconclusive" if t["inconclusive"] else ""
+    typer.echo(f"{tag}: {t['passed']}/{t['cases']} passed{unsure}")
     typer.echo(evals.summary_line(t))
 
 
