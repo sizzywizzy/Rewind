@@ -118,7 +118,11 @@ def test_bisect_finds_flipped_cases_and_the_culprit_commit(repo):
 
 def test_inconclusive_runs_are_neither_passes_nor_baselines(repo):
     assert repo.rewind("eval", "--suite", "evals", "--tag", "v1").returncode == 0
-    (repo.root / "evals/prompts.py").write_text('CRITIC = "unsure"\n')
+    # Same length and same timestamp as the old prompt: a compiled copy of it would look current.
+    prompts = repo.root / "evals/prompts.py"
+    before = prompts.stat()
+    prompts.write_text('CRITIC = "unsure"\n')
+    os.utime(prompts, ns=(before.st_atime_ns, before.st_mtime_ns))
     out = repo.rewind("eval", "--suite", "evals", "--tag", "v2", "--base", "v1")
     assert "v2: 3/6 passed, 3 inconclusive" in out.stdout
     assert out.stdout.count("????") == 3

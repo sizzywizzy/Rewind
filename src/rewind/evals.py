@@ -25,6 +25,9 @@ def suite_path(path):
 
 def load_suite(path):
     path = suite_path(path).resolve()
+    # Python trusts a compiled module whose source has the same size and the same timestamp to the
+    # second, so a quick same-length prompt edit would be ignored. Leave nothing behind to go stale.
+    sys.dont_write_bytecode = True
     for extra in (str(path.parent), str(Path.cwd())):
         if extra not in sys.path:
             sys.path.insert(0, extra)
