@@ -112,7 +112,7 @@ pip install -e ".[dev]" && pytest
 
 Recording adds about 8 ms per call at p50 on a laptop, nearly all of it the extra HTTP hop; a replayed step costs about 1 ms more than a direct call. Details and methodology in [BENCHMARKS.md](BENCHMARKS.md); how the overhead was halved is written up in [docs/overhead.md](docs/overhead.md).
 
-Case study on [Lumen](https://github.com/sizzywizzy/Lumen), a multi-agent film production system: after a one-line prompt change, `rewind eval` reran a 3-brief suite with 5 provider calls instead of 75 (89% fewer tokens), caught the regression, and `rewind bisect` named the commit. Details and caveats are in [BENCHMARKS.md](BENCHMARKS.md); the adapter that wires Lumen in without changing its code is in [examples/lumen_case_study](examples/lumen_case_study).
+Case study on [Lumen](https://github.com/sizzywizzy/Lumen), a multi-agent film production system: after a one-line prompt change, `rewind eval` reran a 3-brief suite with 3 provider calls instead of 61 (90% fewer tokens), caught the regression, and `rewind bisect` named the commit. Details and caveats are in [BENCHMARKS.md](BENCHMARKS.md); the adapter that wires Lumen in without changing its code is in [examples/lumen_case_study](examples/lumen_case_study).
 
 ## Limitations
 

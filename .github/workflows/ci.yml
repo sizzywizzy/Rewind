@@ -20,4 +20,17 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - name: pytest
+        shell: bash
+        run: |
+          set -o pipefail
+          pytest -q -ra --tb=short 2>&1 | tee pytest.log
+      - name: Publish failures
+        if: failure()
+        shell: bash
+        run: |
+          # Annotations are readable without signing in, unlike the job log.
+          touch pytest.log
+          { grep -E "^(FAILED|ERROR) " pytest.log || tail -n 5 pytest.log; } | head -n 8 | sed 's/^/::error::/'
+          detail=$(tail -n 60 pytest.log | cut -c1-200 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+          echo "::error title=pytest output::$detail"

@@ -126,58 +126,63 @@ This is a single brief, so it shows that record and replay hold up on a real thr
 
 ## Case study: a prompt regression in Lumen
 
-Three briefs of Lumen's six-phase pipeline on Groq's free tier (`qwen/qwen3.8-27b` for the small tier, `openai/gpt-oss-120b` for the large), recorded as version `v1`. Then two commits to the copywriter prompt in a scratch repository:
+Three briefs of Lumen's six-phase pipeline, recorded 2026-12-17 on Groq's free tier with Lumen's default models (`openai/gpt-oss-20b` and `openai/gpt-oss-120b`) as version `v1`. Then two commits to the copywriter prompt in a scratch repository:
 
 1. "Ask the copywriter for a warmer tone" (harmless)
 2. "Rename caption to text in the copy schema" (Lumen drops any post without a `caption`, so every social post disappears and nothing errors)
 
-The suite's check: casting locked, a "fresh" verdict, and at least one scheduled social post.
+The suite's check: casting locked, a "fresh" verdict, and at least one scheduled social post. A run whose marketing phase fell back to Lumen's built-in sample output is inconclusive.
+
+### Baseline
+
+Two of three briefs pass. `nola-180k` fails on its own merits: the simulated audience scored it 50%, below the 60% needed for "fresh". It is left in the suite as a failing case, and cannot count as a regression. Its first recording was inconclusive (the connection to the provider dropped during the marketing phase), so it was recorded a second time; the second result stands.
+
+All 61 calls in the baseline were answered by the model. None were rate-limited and no phase used sample output.
 
 ### Rerunning the suite after the change
 
 `rewind eval --suite examples/lumen_case_study --tag v2 --base v1`
 
-| | Full live run | `rewind eval` after the change |
+| | Baseline, all live | `rewind eval` after the change |
 |---|---|---|
-| Steps | 75 | 75 |
-| Calls sent to the provider | 75 | 5 (93% served from the recording) |
-| Tokens | 57,036 | 6,327 (89% fewer) |
-| Time spent waiting on the model | 76.1 s | 8.5 s |
-| Wall time | 76 min to record the baseline | 2 min 25 s |
-| Result | 3 of 3 pass | 0 of 3 pass |
+| Calls sent to the provider | 61 | 3 (95% served from the recording) |
+| Tokens | 81,950 | 8,437 (90% fewer) |
+| Time spent waiting on the model | 93.4 s | 8.5 s |
+| Briefs passing | 2 of 3 | 0 of 3 |
 
-Wall time on this tier is mostly rate-limit pacing, not model latency: the small model allows 1,000 output tokens per minute, so the baseline spends most of its 76 minutes waiting. That makes the 31x wall-time gap specific to a free tier; the call and token counts are the portable numbers.
+The change touches one late call per brief, which is the favourable case: a change to an early prompt would rerun most of the pipeline.
 
-All three briefs failed for the intended reason: the model returned posts with a `text` field, and Lumen scheduled no social copy.
+Wall time was about 19 minutes for the first three-brief recording and 72 s for the rerun. Most of the 19 minutes is pacing to stay under the free tier's tokens-per-minute limit, so the ratio says little about other tiers. Calls and tokens are the portable numbers.
 
 ### Finding the commit
 
 `rewind bisect --suite examples/lumen_case_study --good v1 --bad v2 --commits <v1 commit>..<v2 commit>`
 
 ```
-3 of 3 cases regressed (v1 -> v2)
-  atl-250k  first divergence: lane phase6, step 3 (user message)
-  la-400k  first divergence: lane phase6, step 3 (system prompt)
-  nola-180k  first divergence: lane phase6, step 3 (system prompt)
-culprit commit: 33de9f3 "Rename caption to text in the copy schema"
-live calls: 13 of 153 (92% served from cache)
+2 of 3 cases regressed (v1 -> v2)
+  atl-250k  first divergence: lane phase6, step 2 (system prompt)
+  la-400k  first divergence: lane phase6, step 2 (system prompt)
+culprit commit: ba7b160 "Rename caption to text in the copy schema"
+live calls: 5 of 83 (94% served from cache)
 ```
 
-It named the right commit in 3 min 57 s with 13 provider calls across two probed commits.
+Both regressed briefs fail at that commit and pass at the one before it, on real model output. The bisect took 93 s.
 
-The attribution rests on one brief, not three. While probing the bad commit, two of the three briefs had their copywriter call rejected by the provider's output-token limit; Lumen fell back to its built-in sample copy, which has captions, so those two probes passed. Only `la-400k` reproduced the failure at the bad commit and passed at the harmless one. The commit is correct, but a run that fell back to sample output should not have counted as a pass. Since this study the suite returns "inconclusive" for such a run, and `rewind bisect` reports an inconclusive probe instead of searching past it. The bisect above has not been rerun with that change.
+This is the second bisect run. In the first, `atl-250k` hit a rate limit at the harmless commit and fell back to sample output, so it was reported as `inconclusive at 4ddd14e; rerun to place it`, while `la-400k` already named the same commit.
 
 ### What the recordings showed about Lumen
 
-- Under rate limits Lumen completes on sample output and reports success. In the first attempt at a baseline, four of five briefs ran mostly on samples; only the step list showed it.
-- The same fallback hides regressions, as in the bisect above.
+- Under rate limits or dropped connections Lumen completes on sample output and reports success. Only the step list shows it.
+- The same fallback can hide a regression, because the sample copy always has captions.
 
 ### Limits of this study
 
-- Three briefs and one regression, on a free tier. Enough to show the workflow end to end, not to estimate savings in general.
-- The first brief's baseline was recorded twice: the first recording started before the proxy was listening and lost its opening calls. That was an operator mistake, not a Rewind fault.
-- Groq's free tier has no dollar cost, so cost columns read $0.00. Tokens and calls stand in for cost.
-- 21 of the 70 baseline calls were provider rejections (HTTP 429). They are recorded and replayed like any other step.
+- Three briefs, one deliberately introduced regression and a two-commit range. Enough to show the workflow end to end, not to estimate savings in general.
+- Groq's free tier has no dollar cost, so cost columns read $0.00.
+
+### Correction to an earlier version
+
+This section replaces a run from 2026-12-15 that reported 5 calls instead of 75. That write-up had two errors. It counted `atl-250k` as a baseline pass although its marketing phase had partly run on sample output, and it blamed that brief's failed first recording on the proxy not being up, when the recording shows the proxy failing to reach the provider. Its bisect also rested on a single brief, because two probes had passed on sample output.
 
 ## Not measured yet
 
